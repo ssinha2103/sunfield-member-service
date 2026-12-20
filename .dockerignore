@@ -2,11 +2,14 @@
 !requirements.txt
 !requirements-dev.txt
 !sunfield/
+sunfield/**
 !sunfield/*.py
 !sunfield/*.html
 !tests/
+tests/**
 !tests/*.py
 !data/
+data/**
 !data/members_page_1.json
 !data/members_page_2.json
 !data/members_page_3.json

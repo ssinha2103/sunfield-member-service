@@ -112,7 +112,16 @@ def create_app(
     credentials = _configuration(tokens)
     primary = next(iter(credentials), "sunfield")
     if database_url is None:
-        database_url = os.getenv("DATABASE_URL", "sqlite:///state/sunfield.db")
+        database_url = os.getenv("DATABASE_URL")
+    if os.getenv("REQUIRE_POSTGRES", "0") != "0" and not (
+        database_url
+        and database_url.startswith(
+            ("postgres://", "postgresql://", "postgresql+psycopg://")
+        )
+    ):
+        raise ValueError("PostgreSQL DATABASE_URL required")
+    if database_url is None:
+        database_url = "sqlite:///state/sunfield.db"
     store = Store(database_url)
 
     @asynccontextmanager
