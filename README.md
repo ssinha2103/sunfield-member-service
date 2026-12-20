@@ -52,6 +52,24 @@ Check `provenance.last_contact.event_id` against `$EVENT` on a fresh dataset. Va
 - The importer reads local files, with no live vendor calls. A tenant-scoped content fingerprint ignores page position. Duplicate delivery leaves stored values, counts and run history unchanged. Failed validation records a sanitized failure and preserves the prior projection. A valid retry restores readiness. Runs show the latest 20 changes, failures and recoveries. Provenance uses one-based source positions.
 - Logs contain route templates, status and duration. Uvicorn access logs are disabled. Keep raw URLs and bodies out of upstream proxy logs too.
 
+## Orchard daily SMS export
+
+`GET /v1/exports/orchard-sms` returns a UTF-8 JSON Lines attachment for one tenant. The local check below counts rows without printing or saving recipients.
+
+```sh
+curl -fsS "${BASE:-http://localhost:8000}/v1/exports/orchard-sms" | wc -l
+```
+
+The endpoint uses the existing tenant bearer policy. The public demo contains only synthetic data. Require restricted credentials and secure transport before any real pickup. An unseeded tenant or failed latest ingest returns 503. A successful empty selection returns an empty file. No scheduler, SMS sender or vendor transfer runs here.
+
+**Selection.** Read the tenant's golden records after claim closures. Require a living member, an open gap, resolved identity and a valid number. At merge time take the latest snapshot **per source key**, including all same-date ties. Then apply revoked > unknown > granted. Any current revocation blocks the entire linked person, even when another key has a newer grant. Granted plus unknown remains eligible. A later decision on the same key supersedes its previous decision. This assumes a missing key retains its last known status while linked. Link changes can alter that protection. Existing list, worklist and outcome consent rules remain unchanged. Startup rebuilds older projections from saved events without adding an ingest run.
+
+**Phone assumptions.** Normalize US numbers to E.164. Suppress a latest `wrong_number` outcome, malformed numbers and every number shared by distinct golden members in that tenant, including ineligible owners. Count each owner once across number formats. This sacrifices reach to avoid misdirected or duplicate messages. Format checks cannot establish current ownership or SMS capability. The bundled data yields 98 living, non-revoked members with open gaps, 35 with unshared numbers and 31 after excluding four wrong numbers.
+
+**File contract.** Each line contains exactly `recipient_ref`, `phone`, `first_name`, `language` and `message_template`. Use `es` for Spanish, otherwise Orchard's default `en`. Every row uses `OUTREACH_01`. Fresh random 128-bit references avoid exposing internal keys or stable tokens. We retain no receipt map to minimize identifying data. This prevents automatic receipt reconciliation and carrier opt-out processing. Resolve those controls before live messaging. The phone and greeting still identify a recipient.
+
+**Rerun and reissue.** Each download rechecks current eligibility and regenerates tokens under the same UTC-day filename. Replace the unsent draft and release at most one file per tenant per day. Enforcing delivery once is an operator responsibility. Orchard texts every row, so a second pickup can duplicate messages. Check for revocations immediately before release. Later revocations cannot recall a downloaded file. Stop pickup, request cancellation and deletion, confirm what was already sent and withhold reissue until reconciliation. Orchard retains copies for 30 days. Already sent texts cannot be recalled.
+
 ## Hosting and limits
 
 Use the Dockerfile service target, set the **secret** `DATABASE_URL` to a persistent PostgreSQL connection string, and use `/ready` for the health check. The process listens on `0.0.0.0:$PORT` (default 8000). For the planned free Render service, use the provisioned database's internal connection URL in the same region. Never commit it. The database role must be allowed to create tables and indexes. The container requires PostgreSQL by default. Downtime, expiry or deletion of the database can interrupt service or lose data. There is no independent backup here. PostgreSQL 16 was tested locally. Hosted PostgreSQL 18 remains unverified.

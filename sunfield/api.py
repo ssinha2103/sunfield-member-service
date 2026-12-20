@@ -7,7 +7,7 @@ import re
 import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
 from typing import Annotated, Literal
@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.middleware.base import RequestResponseEndpoint
 
 from .exports import InvalidExport, utc_stamp
+from .sms import orchard_file
 from .store import Store
 
 log = logging.getLogger("sunfield.api")
@@ -224,6 +225,29 @@ def create_app(
         """Prioritize contactable members with open gaps using the documented assumption."""
         items = await store.search(scope, care_manager.strip(), worklist=True)
         return {"total": len(items), "items": items, "ranking_assumption": RANKING}
+
+    @app.get(
+        "/v1/exports/orchard-sms",
+        response_class=Response,
+        responses={
+            200: {"content": {"application/x-ndjson": {"schema": {"type": "string"}}}},
+            503: {"description": "No current successful ingest for this tenant"},
+        },
+    )
+    async def export_sms(scope: Tenant) -> Response:
+        """Download a fresh Orchard JSON Lines file. Each run replaces any unsent draft."""
+        members = await store.sms_snapshot(scope)
+        if members is None:
+            raise HTTPException(503, "Export unavailable")
+        day = datetime.now(UTC).date()
+        return Response(
+            content=orchard_file(members),
+            media_type="application/x-ndjson",
+            headers={
+                "Content-Disposition": f'attachment; filename="orchard-sms-{day}.jsonl"',
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     @app.post(
         "/v1/outcomes",
