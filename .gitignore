@@ -1,0 +1,26 @@
+# Local tools and assistant setup
+/.adal/
+/.claude/
+/.cursor/
+/.gemini/
+/.github/copilot-instructions.md
+/.github/instructions/
+/.grok/
+/.kiro/
+/.trail/
+/.windsurf/
+/AGENTS.md
+/GEMINI.md
+/.local/
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.coverage*
+.DS_Store
+*.sqlite*
+*.db*
+*.log
+.env*
+*.key
+*.pem

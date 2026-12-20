@@ -1,0 +1,14 @@
+**
+!requirements.txt
+!requirements-dev.txt
+!sunfield/
+!sunfield/*.py
+!sunfield/*.html
+!tests/
+!tests/*.py
+!data/
+!data/members_page_1.json
+!data/members_page_2.json
+!data/members_page_3.json
+!data/recent_claims.json
+!data/metadata.json
