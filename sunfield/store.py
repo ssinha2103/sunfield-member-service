@@ -82,6 +82,10 @@ def fingerprint(kind: str, row: dict) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
+def public_member(row: dict) -> dict:
+    return {key: value for key, value in row.items() if key != "_sms"}
+
+
 def run_summary(
     error: str | None = None, members: int = 0, claims: int = 0, added: int = 0
 ) -> dict:
@@ -125,6 +129,15 @@ class Store:
     async def initialize(self) -> None:
         async with self._write("__schema__") as db:
             await db.run_sync(schema.create_all)
+            # Replays skip projection. Upgrade pre-SMS tenants even if the files are unchanged.
+            legacy = list(
+                await db.scalars(
+                    select(g.tenant).where(g.payload["_sms"].as_string().is_(None)).distinct()
+                )
+            )
+        for tenant in legacy:
+            async with self._write(tenant) as db:
+                await self._project(db, tenant)
 
     async def close(self) -> None:
         await self.engine.dispose()
@@ -216,9 +229,10 @@ class Store:
             .scalar_subquery()
         )
         async with self.engine.connect() as db:
-            return await db.scalar(
+            row = await db.scalar(
                 select(g.payload).where(g.tenant == tenant, g.member_id == lookup)
             )
+            return public_member(row) if row else None
 
     async def search(self, tenant: str, care_manager: str, worklist: bool) -> list[dict]:
         query = select(g.payload).where(
@@ -231,7 +245,17 @@ class Store:
         else:
             query = query.order_by(g.member_id)
         async with self.engine.connect() as db:
-            return list(await db.scalars(query))
+            return [public_member(row) for row in await db.scalars(query)]
+
+    async def sms_snapshot(self, tenant: str) -> list[dict] | None:
+        # Hold the same tenant lock as ingest while reading readiness and all owners.
+        async with self._write(tenant) as db:
+            last = await db.scalar(self._recent(tenant).limit(1))
+            if not last or last["status"] != "success":
+                return None
+            query = select(g.payload).where(g.tenant == tenant).order_by(g.member_id)
+            rows = list(await db.scalars(query))
+            return rows if all("_sms" in row for row in rows) else None
 
     async def record(
         self, tenant: str, member_id: str, contacted_at: str, outcome: str, event_id: str

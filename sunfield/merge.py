@@ -29,13 +29,12 @@ def _identity(row: dict) -> tuple:
     )
 
 
-def _groups(history: dict[str, list[dict]]) -> Iterator[tuple[list[str], bool]]:
+def _groups(latest: dict[str, list[dict]]) -> Iterator[tuple[list[str], bool]]:
     """Match only unambiguous pairs. Birth year alone is weak evidence."""
     candidates = defaultdict(set)
     phones = {}
     review = set()
-    for key, rows in history.items():
-        current = _latest(rows)
+    for key, current in latest.items():
         identities = {_identity(row) for row in current}
         numbers = {_phone(row) for row in current}
         for identity in identities:
@@ -61,7 +60,7 @@ def _groups(history: dict[str, list[dict]]) -> Iterator[tuple[list[str], bool]]:
             pairs[left] = right
 
     aliases = set(pairs.values())
-    for key in sorted(history.keys() - aliases):
+    for key in sorted(latest.keys() - aliases):
         yield ([key, pairs[key]] if key in pairs else [key]), key in review
 
 
@@ -99,6 +98,7 @@ def _project(
     keys: list[str],
     review: bool,
     rows: list[dict],
+    current_by_key: list[dict],
     claims: list[dict],
     outcomes: list[dict],
 ) -> dict:
@@ -106,6 +106,10 @@ def _project(
     profile = min(current, key=_profile_order).copy()
     del profile["source_page"], profile["source_row"]
     consent = max((r["outreach_consent"] for r in current), key=CONSENT_ORDER.get)
+    # A newer snapshot on one key cannot override another key's current opt-out.
+    sms_consent = max(
+        (r["outreach_consent"] for r in current_by_key), key=CONSENT_ORDER.get
+    )
     death = min((r["deceased_date"] for r in rows if r["deceased_date"]), default=None)
     contacted_at, outcome, contact_ref = _contact(rows, outcomes)
 
@@ -128,6 +132,11 @@ def _project(
     )
     return {
         **profile,
+        "_sms": {
+            "consent": sms_consent,
+            # Include tied alternatives in the shared-number check, even for blocked owners.
+            "phones": sorted({r["phone"] for r in current_by_key if r["phone"]}),
+        },
         "member_key": keys[0],
         "member_id": str(uuid.uuid5(uuid.NAMESPACE_URL, json.dumps([tenant, keys[0]]))),
         "source_keys": keys,
@@ -176,14 +185,16 @@ def merge_members(
         claims_by_key[claim["member_key"]].append(claim)
     for event in outcomes:
         outcomes_by_key[event["member_key"]].append(event)
+    latest = {key: _latest(rows) for key, rows in history.items()}
     return [
         _project(
             tenant,
             keys,
             review,
             [row for key in keys for row in history[key]],
+            [row for key in keys for row in latest[key]],
             [claim for key in keys for claim in claims_by_key[key]],
             [event for key in keys for event in outcomes_by_key[key]],
         )
-        for keys, review in _groups(history)
+        for keys, review in _groups(latest)
     ]
