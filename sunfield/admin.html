@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ingest status · Sunfield</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; background: #f5f7f6; color: #153832; font: 15px/1.5 system-ui, sans-serif; font-variant-numeric: tabular-nums }
+    header { background: #0d3934; color: white }
+    .wrap { width: min(100% - 40px, 1024px); margin: auto }
+    .row, dl div { display: flex; align-items: center; justify-content: space-between; gap: 10px }
+    header .row { padding: 16px 0 }
+    strong, button { display: inline-flex; align-items: center; gap: 9px }
+    strong { font-size: 19px; letter-spacing: -.5px }
+    h1, h2, p, dl, dd { margin: 0 }
+    h1 { font-size: clamp(26px, 4vw, 36px); letter-spacing: -1.2px }
+    h2 { font-size: 19px; letter-spacing: -.4px; margin: 34px 0 12px }
+    .intro { margin: 32px 0 22px }
+    p, dt, th, footer { color: #506863; font-size: 14px }
+    button, input { font: inherit; border-radius: 7px; padding: 9px 14px; border: 1px solid #95ada7 }
+    button { cursor: pointer; font-weight: 600; color: white; background: #09655a; border-color: transparent }
+    button:hover { background: #084c44 }
+    button:disabled { opacity: .65; cursor: wait }
+    :focus-visible { outline: 3px solid #ae6900; outline-offset: 3px }
+    .panel { border: 1px solid #d6e0dc; border-radius: 12px; background: white; overflow: auto }
+    .cards { display: grid; grid-template-columns: repeat(3, 1fr); background: #d6e0dc; gap: 1px }
+    dl { padding: 20px 24px; background: white }
+    dl div { margin-top: 6px }
+    dd { font-weight: 600 }
+    dl > div:first-child { display: block; margin: 0 0 12px }
+    dl > div:first-child dt { font-weight: 600; color: #2b564f }
+    dl > div:first-child dd { font-size: 34px; letter-spacing: -1px }
+    table { border-collapse: collapse; width: 100%; white-space: nowrap }
+    th, td { padding: 14px 20px; text-align: right }
+    th { font-weight: 600; background: #fafbfa }
+    td { border-top: 1px solid #e4ebe9 }
+    :is(td,th):nth-child(-n+2) { text-align: left }
+    .badge { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; border-radius: 20px; padding: 4px 11px; background: #e4ebe9; color: #34524e }
+    .badge::before { content: ""; width: 7px; height: 7px; background: currentColor; border-radius: 50% }
+    .good { color: #07604a; background: #dbf6e9 }
+    .bad { color: #932f21; background: #ffeee9 }
+    #message:not(:empty), form { padding: 16px 0 }
+    input { width: min(100%, 300px); margin: 6px 6px 6px 0 }
+    label { display: block; font-weight: 600 }
+    footer { padding: 20px 0 40px }
+    @media (max-width: 690px) {
+      .cards { grid-template-columns: 1fr }
+      dl { padding: 14px 18px }
+      dl > div:first-child { display: flex; margin-bottom: 4px }
+      dl > div:first-child dd { font-size: 24px }
+      th, td { padding: 12px }
+      .intro { margin: 20px 0 }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap row">
+      <strong>
+        <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+          <path d="M3 18a13 13 0 0 1 26 0Z" fill="#ffd47b"/>
+          <path d="M4 22h24M8 26h16" stroke="#9be1be" stroke-width="2.5" stroke-linecap="round"/>
+        </svg>
+        Sunfield
+      </strong>
+      <span id="ready" class="badge" role="status">Checking service</span>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="row intro">
+      <div><h1>Ingest status</h1><p id="updated"></p></div>
+      <button id="refresh" type="button">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7">
+          <path d="M14 2v5H9M14 7A6 6 0 1 0 13 11"/>
+        </svg>
+        Refresh
+      </button>
+    </div>
+    <p id="message" role="status">Loading ingest counts…</p>
+    <form id="auth" autocomplete="off" hidden>
+      <label for="token">Tenant access token</label>
+      <input id="token" type="password" autocomplete="off" required>
+      <button>View status</button>
+    </form>
+    <section id="report" aria-label="Ingest overview" hidden>
+      <div id="counts" class="panel cards"></div>
+      <h2 id="history">Recent ingest runs</h2>
+      <div class="panel" role="region" aria-labelledby="history" tabindex="0">
+        <table>
+          <thead><tr><th>Run time (UTC)</th><th>Status</th><th>Member rows</th><th>Claim rows</th><th>New events</th></tr></thead>
+          <tbody id="runs"></tbody>
+        </table>
+      </div>
+    </section>
+    <footer>Sunfield Community Health Plan · Synthetic data only</footer>
+  </main>
+  <script>
+    const byId = id => document.getElementById(id);
+    const metrics = [
+      {members: 'Golden members', source_keys: 'Source keys', review_required: 'Needs review'},
+      {eligible: 'Worklist eligible', contactable: 'Contactable', outcomes: 'Recorded outcomes'},
+      {open_gaps: 'Open gaps', closed_gaps: 'Closed gaps', claims: 'Claims received'}
+    ];
+    const format = value => Number.isInteger(value) ? value.toLocaleString() : '—';
+    function add(parent, tag, value = '') {
+      const node = document.createElement(tag);
+      node.textContent = value;
+      parent.append(node);
+      return node;
+    }
+    function badge(node, label, tone = '') {
+      node.className = 'badge ' + tone;
+      node.textContent = label;
+    }
+    function render({tenant, counts, runs}) {
+      byId('counts').replaceChildren();
+      for (const group of metrics) {
+        const list = add(byId('counts'), 'dl');
+        for (const [key, label] of Object.entries(group)) {
+          const pair = add(list, 'div');
+          add(pair, 'dt', label);
+          add(pair, 'dd', format(counts[key]));
+        }
+      }
+      const body = byId('runs');
+      body.replaceChildren();
+      if (!runs.length) add(body.insertRow(), 'td', 'No ingests recorded yet.').colSpan = 5;
+      for (const run of runs) {
+        const row = body.insertRow();
+        add(row, 'td', new Date(run.time).toISOString().slice(0, 19).replace('T', ' '));
+        const result = add(add(row, 'td'), 'span');
+        if (run.status === 'success') badge(result, 'Success', 'good');
+        else if (run.status === 'failed') badge(result, 'Failed', 'bad');
+        else badge(result, 'Unknown');
+        for (const key of ['member_rows', 'claim_rows', 'new_events']) add(row, 'td', format(run[key]));
+      }
+      byId('updated').textContent = tenant + ' · Updated ' + new Date().toLocaleTimeString();
+      byId('report').hidden = false;
+    }
+
+    let token = '';
+    const get = (path, headers = {}) => fetch(path, {
+      cache: 'no-store', redirect: 'error', headers, signal: AbortSignal.timeout(10000)
+    });
+    async function refresh() {
+      byId('refresh').disabled = true;
+      byId('auth').hidden = true;
+      byId('message').textContent = 'Loading ingest counts…';
+      const ready = byId('ready');
+      badge(ready, 'Checking service');
+      const check = get('/ready').then(response => response.ok
+        ? badge(ready, 'Service ready', 'good') : badge(ready, 'Not ready', 'bad')
+      ).catch(() => badge(ready, 'Unavailable', 'bad'));
+      try {
+        const response = await get('/admin/status', token ? {Authorization: 'Bearer ' + token} : {});
+        if (response.status === 401) {
+          byId('report').hidden = true;
+          byId('updated').textContent = '';
+          byId('message').textContent = token ? 'Token rejected. Try again.' : 'This view requires access.';
+          token = '';
+          byId('auth').hidden = false;
+          byId('token').focus();
+        } else {
+          if (!response.ok) throw new Error();
+          render(await response.json());
+          byId('message').textContent = '';
+        }
+      } catch {
+        byId('report').hidden = true;
+        byId('updated').textContent = '';
+        byId('message').textContent = 'Could not load ingest status. Refresh to retry.';
+      } finally {
+        await check;
+        byId('refresh').disabled = false;
+      }
+    }
+    byId('auth').onsubmit = event => {
+      event.preventDefault();
+      token = byId('token').value.trim();
+      byId('token').value = '';
+      refresh();
+    };
+    byId('refresh').onclick = refresh;
+    refresh();
+  </script>
+</body>
+</html>
